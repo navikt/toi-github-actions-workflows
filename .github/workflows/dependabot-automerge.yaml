@@ -62,6 +62,26 @@ jobs:
           DEPLOY_WORKFLOW_FILNAVN: ${{ inputs.deploy-workflow-filnavn }}
         run: |
           set -euo pipefail
+          gh_api_med_retry() {
+            local respons status forsok
+            for forsok in 1 2 3; do
+              if respons=$(gh api "$@" 2>&1); then
+                printf '%s\n' "$respons"
+                return 0
+              else
+                status=$?
+              fi
+              printf '%s\n' "$respons" >&2
+              # 4xx skyldes konfigurasjon og stopper med én gang. Andre feil kan være midlertidige:
+              # gh skriver ikke alltid statuskoden for 5xx, og nettverksfeil har ingen.
+              if [[ "$respons" =~ HTTP\ 4[0-9]{2} ]] || (( forsok == 3 )); then
+                return "$status"
+              fi
+              echo "::warning::Kallet til GitHub API feilet. Prøver igjen om $((2 ** forsok)) sekunder (forsøk $((forsok + 1))/3)." >&2
+              sleep "$((2 ** forsok))"
+            done
+          }
+
           # read -d '' returnerer 1 ved slutten av input
           read -r -d '' -a filnavn_liste <<< "$DEPLOY_WORKFLOW_FILNAVN" || true
           for filnavn in "${filnavn_liste[@]}"; do
@@ -69,8 +89,8 @@ jobs:
               echo "::error::Ugyldig filnavn i deploy-workflow-filnavn: $filnavn"
               exit 1
             fi
-            if ! state=$(gh api "repos/$REPO/actions/workflows/$filnavn" --jq '.state' 2>/dev/null); then
-              echo "::error::Fant ikke workflowen $filnavn i $REPO"
+            if ! state=$(gh_api_med_retry "repos/$REPO/actions/workflows/$filnavn" --jq '.state'); then
+              echo "::error::Klarte ikke å hente workflowen $filnavn i $REPO"
               exit 1
             fi
             if [[ "$state" != "active" ]]; then
@@ -79,13 +99,16 @@ jobs:
             fi
             # gh workflow run krever workflow_dispatch i versjonen av fila på branchen det deployes fra.
             # on: kan være en streng, en liste eller et map.
-            if ! gh api -H "Accept: application/vnd.github.raw+json" \
-                "repos/$REPO/contents/.github/workflows/$filnavn?ref=$BASE_REF" \
-              | yq -o=json '.on' \
+            if ! workflow=$(gh_api_med_retry -H "Accept: application/vnd.github.raw+json" \
+                "repos/$REPO/contents/.github/workflows/$filnavn?ref=$BASE_REF"); then
+              echo "::error::Klarte ikke å lese workflowen $filnavn på $BASE_REF"
+              exit 1
+            fi
+            if ! yq -o=json '.on' <<< "$workflow" \
               | jq -e 'if type == "object" then has("workflow_dispatch")
                        elif type == "array" then index("workflow_dispatch") != null
                        else . == "workflow_dispatch" end' > /dev/null; then
-              echo "::error::Workflowen $filnavn mangler workflow_dispatch under on: på $BASE_REF, eller fila kunne ikke leses"
+              echo "::error::Workflowen $filnavn mangler workflow_dispatch under on: på $BASE_REF, eller fila er ugyldig"
               exit 1
             fi
           done
