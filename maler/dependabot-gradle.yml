@@ -65,6 +65,11 @@ updates:
       prefix: "chore"
       include: "scope"
     groups:
+      # nais/* har bare den flytende taggen v0. Dependabot kan da ikke avgjøre oppdateringstypen, og uten denne gruppen
+      # får hver bump en egen PR med SHA i branchnavnet. Branchnavnet kan da bli så langt at nais/login feiler på push.
+      nais:
+        patterns:
+          - "nais/*"
       minor-og-patch:
         patterns:
           - "*"

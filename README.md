@@ -109,6 +109,15 @@ concurrency:
   cancel-in-progress: false
 ```
 
+Deploy-workflowen bør heller ikke kjøre på push til Dependabot-brancher. Automerge bygger allerede PR-en, og lange branchnavn gjør at `nais/login` feiler fordi subject-claimet i OIDC-tokenet blir over 127 byte:
+```yaml
+on:
+  push:
+    branches-ignore:
+      - 'dependabot/**'
+  workflow_dispatch:
+```
+
 ### Flere apper i ett Gradle-repo (monorepo)
 
 Når `settings.gradle.kts` i roten inkluderer alle appene, holder det med én `dependabot.yml` med `directory: "/"`. Den dekker alle subprosjekter og `buildSrc/build.gradle.kts`. Automerge bygger hele repoet.
